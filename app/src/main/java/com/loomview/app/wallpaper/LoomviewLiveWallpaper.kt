@@ -23,6 +23,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -49,6 +50,40 @@ class LoomviewLiveWallpaper : WallpaperService() {
 
         private var webView: WebView? = null
         private val engineScope = CoroutineScope(Dispatchers.Main + Job())
+        private var visibilityRefreshJob: Job? = null
+        private var lastRotation: Int? = null
+        private var rotationRefreshPending = false
+
+        private val rotationListener = object : DisplayManager.DisplayListener {
+            override fun onDisplayAdded(displayId: Int) {}
+            override fun onDisplayRemoved(displayId: Int) {}
+
+            override fun onDisplayChanged(displayId: Int) {
+                if (displayId != android.view.Display.DEFAULT_DISPLAY) return
+
+                val rotation = displayManager?.getDisplay(displayId)?.rotation
+                    ?: return
+
+                if (rotation == lastRotation) return
+                lastRotation = rotation
+                rotationRefreshPending = true
+                scheduleDisplayRefresh()
+            }
+        }
+
+        private fun scheduleDisplayRefresh() {
+            visibilityRefreshJob?.cancel()
+            if (!isVisibleState) return
+
+            visibilityRefreshJob = engineScope.launch {
+                delay(800L)
+                if (isVisibleState && surfaceHolder.surface.isValid) {
+                    rotationRefreshPending = false
+                    updateWebViewScale()
+                    applySurfaceFrameRate()
+                }
+            }
+        }
         private var currentUriString: String? = null
         private var isVisibleState = false
         private var renderQuality = RenderQuality.STANDARD
@@ -105,6 +140,11 @@ class LoomviewLiveWallpaper : WallpaperService() {
             setTouchEventsEnabled(true)
 
             displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+            lastRotation = displayManager?.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.rotation
+            displayManager?.registerDisplayListener(
+                rotationListener,
+                android.os.Handler(android.os.Looper.getMainLooper())
+            )
 
             val screenFilter = IntentFilter().apply {
                 addAction(Intent.ACTION_SCREEN_OFF)
@@ -167,6 +207,7 @@ class LoomviewLiveWallpaper : WallpaperService() {
             super.onVisibilityChanged(visible)
             isVisibleState = visible
             updateRenderingState()
+            scheduleDisplayRefresh()
         }
 
         private fun updateRenderingState() {
@@ -197,18 +238,21 @@ class LoomviewLiveWallpaper : WallpaperService() {
             wm.defaultDisplay.getRealMetrics(metrics)
             
             // 使用真實螢幕解析度作為基準，不管目前 Surface 被縮放成多少
-            val baseWidth = metrics.widthPixels
-            val baseHeight = metrics.heightPixels
+            val baseWidth = minOf(metrics.widthPixels, metrics.heightPixels)
+            val baseHeight = maxOf(metrics.widthPixels, metrics.heightPixels)
 
             val renderWidth = (baseWidth * scale).toInt()
             val renderHeight = (baseHeight * scale).toInt()
             
             // VirtualDisplay 始終維持跟螢幕實體大小一致，只有當旋轉螢幕時才需要重建 VirtualDisplay
-            if (baseWidth != lastRenderWidth || baseHeight != lastRenderHeight) {
-                lastRenderWidth = baseWidth
-                lastRenderHeight = baseHeight
-                if (baseWidth > 0 && baseHeight > 0 && surfaceHolder.surface.isValid) {
+            if (baseWidth > 0 && baseHeight > 0 && surfaceHolder.surface.isValid) {
+                if (virtualDisplay == null ||
+                    baseWidth != lastRenderWidth || baseHeight != lastRenderHeight) {
                     recreateVirtualDisplay(surfaceHolder, baseWidth, baseHeight)
+                    if (virtualDisplay != null) {
+                        lastRenderWidth = baseWidth
+                        lastRenderHeight = baseHeight
+                    }
                 }
             }
             
@@ -236,6 +280,7 @@ class LoomviewLiveWallpaper : WallpaperService() {
             super.onSurfaceChanged(holder, format, width, height)
             updateWebViewScale()
             applySurfaceFrameRate()
+            if (rotationRefreshPending) scheduleDisplayRefresh()
         }
 
         private fun applySurfaceFrameRate() {
@@ -299,6 +344,7 @@ class LoomviewLiveWallpaper : WallpaperService() {
         }
 
         override fun onDestroy() {
+            displayManager?.unregisterDisplayListener(rotationListener)
             super.onDestroy()
             try {
                 this@LoomviewLiveWallpaper.unregisterReceiver(screenStateReceiver)

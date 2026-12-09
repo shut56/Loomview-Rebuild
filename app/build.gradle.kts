@@ -10,11 +10,25 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.loomview.app"
+        applicationId = "com.loomview.rebuild"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0-p2"
+        versionCode = System.getenv("BUILD_VERSION_CODE")?.toInt() ?: 1
+        versionName = System.getenv("BUILD_VERSION_NAME") ?: "0.1.0-p2"
+    }
+
+    signingConfigs {
+        getByName("debug") {
+            val keystorePath = System.getenv("SIGNING_KEYSTORE_PATH")
+
+            if (keystorePath != null) {
+                storeFile = file(keystorePath)
+                storeType = "PKCS12"
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
     }
 
     buildTypes {

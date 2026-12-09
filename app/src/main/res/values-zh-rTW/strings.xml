@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Loomview</string>
-    <string name="open_with_loomview">Loomview</string>
+    <string name="app_name">Loomview Rebuild</string>
+    <string name="open_with_loomview">Loomview Rebuild</string>
     <string name="wallpaper_description">將互動式 HTML 設為動態桌布。</string>
     
     <!-- Browser -->
